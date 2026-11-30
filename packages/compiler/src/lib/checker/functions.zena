@@ -44,7 +44,7 @@ import { combineArmTypes, createUnionType } from './unions.zena';
  * Whether `t` mentions a type parameter not declared in `ctx` (such as an
  * unbound type parameter of a generic callee during argument inference).
  */
-function hasUnboundTypeParameter(ctx: CheckerContext, t: Type, depth: i32 = 8): boolean {
+export function hasUnboundTypeParameter(ctx: CheckerContext, t: Type, depth: i32 = 8): boolean {
   if (depth <= 0 || !typeContainsTypeParameter(t)) { return false; }
   let next = depth - 1;
   return match (t) {

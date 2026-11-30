@@ -1,22 +1,24 @@
 import { growable } from 'zena:core';
+import { HashMap } from 'zena:collections';
 import {
   CallExpression, Expression, FunctionExpression, Identifier,
-  MemberExpression, NewExpression, Node, NullLiteral, SourceLocation,
-  StringLiteral, TypeAnnotation, samePostfixChain
+  MemberExpression, NewExpression, Node, NullLiteral, PropertyAssignment,
+  RecordLiteral, SourceLocation, StringLiteral, TypeAnnotation, samePostfixChain
 } from '../ast.zena';
 import {
-  ClassType, ErrorType, FunctionType, InterfaceType, NeverType, NullType, Type,
+  ClassType, ErrorType, FunctionType, InterfaceType, NeverType, NullType, RecordType, Type,
   TypeParameterType, UnionType as UnionT, UnknownType, VoidType, baseType, internFunctionType,
   mentionsTypeParams, requiredParameterCount, typeToString, unwrapAliases
 } from '../types.zena';
 import { DiagnosticCode } from '../diagnostics.zena';
 import { lineAt } from '../line-index.zena';
 import { WellKnown, isWellKnown } from '../well-known.zena';
-import { adaptToExpected } from './adaptation.zena';
+import { adaptToExpected, checkAndRegisterInterfaceAdaptation } from './adaptation.zena';
 import { resolveExplicitTypeArgument } from './annotations.zena';
 import { CheckerContext } from './context.zena';
 import { checkOldExpression } from './contracts.zena';
-import { checkExpression } from './expressions.zena';
+import { checkExpression, collectCallbackRecord } from './expressions.zena';
+import { hasUnboundTypeParameter } from './functions.zena';
 import {
   anyTypeParamConstrained, applyAndCheckTypeArguments, inferTypeArg, inferredArgumentType, instantiateGenericClass, instantiateGenericInterface, substituteTypeParams
 } from './generics.zena';
@@ -498,6 +500,122 @@ function isContextSensitiveClosure(e: Expression): boolean {
   return false;
 }
 
+/** A direct record of arrows against a closed record of function types. */
+function callbackRecordArgument(arg: Expression, param: Type): RecordLiteral | null {
+  if (!(arg is RecordLiteral) || arg.properties.length == 0 ||
+      !(param is RecordType) || param.row != null || param.isExistential) {
+    return null;
+  }
+  for (let {value} in param.properties) {
+    if (!(unwrapAliases(value) is FunctionType)) { return null; }
+  }
+  for (let property in arg.properties) {
+    if (!(property is PropertyAssignment)) { return null; }
+    let arrow = property.value;
+    if (!(arrow is FunctionExpression)) { return null; }
+    let typeParameters = arrow.typeParameters;
+    if (typeParameters != null && typeParameters.length > 0) { return null; }
+  }
+  return arg;
+}
+
+function checkCallArgument(ctx: CheckerContext, arg: Expression, declared: Type,
+    expected: Type, checked: Type | null, moves: boolean, loc: SourceLocation | null) {
+  let outerScopedArgument = ctx.scopedArgument;
+  if (scopedElementsExpected(declared)) {
+    ctx.scopedArgument = arg;
+  }
+  let actual = checked ?? checkExpression(ctx, arg, expected);
+  ctx.scopedArgument = outerScopedArgument;
+  if (!isAssignableTo(ctx, actual, expected)) {
+    ctx.error(
+        `Type mismatch: argument '${typeToString(actual)}' is not assignable to parameter '${typeToString(expected)}'.`,
+        DiagnosticCode.TypeMismatch, loc);
+  } else {
+    adaptToExpected(ctx, arg, actual, expected);
+  }
+  if (moves) {
+    recordArgumentMove(ctx, arg, expected);
+  }
+}
+
+/** A valid literal is built in the final record layout, with any field wrappers. */
+function finishCallbackRecord(ctx: CheckerContext, literal: RecordLiteral,
+    actual: RecordType, expected: RecordType) {
+  if (!isAssignableTo(ctx, actual, expected)) {
+    ctx.setNodeType(literal, actual);
+    return actual;
+  }
+  for (let property in literal.properties) {
+    if (let PropertyAssignment {name, value} = property) {
+      if (let (true, target) = expected.properties.get(name.name)) {
+        let source = ctx.model.getNodeType(value);
+        if (source != null) {
+          checkAndRegisterInterfaceAdaptation(ctx, value, source, target);
+        }
+      }
+    }
+  }
+  ctx.setNodeType(literal, expected);
+  return expected;
+}
+
+function reportUninferredCallbackArgument(ctx: CheckerContext, param: TypeParameterType,
+    loc: SourceLocation | null) {
+  ctx.error(`Cannot infer type argument '${param.name}' for this callback record call. Supply explicit type arguments.`,
+      DiagnosticCode.TypeMismatch, loc);
+}
+
+function inferCallbackRecord(ctx: CheckerContext, call: CallExpression,
+    literal: RecordLiteral, index: i32, parameters: Array<Type>,
+    typeParams: Array<TypeParameterType>, inferred: HashMap<TypeParameterType, Type>,
+    moves: boolean): RecordType | null {
+  let formal = parameters[index] as RecordType;
+  let partialArgs = new Array<Type>(typeParams.length);
+  for (let param in typeParams) {
+    if (let (true, arg) = inferred.get(param)) {
+      partialArgs.push(arg);
+      continue;
+    }
+    // The prefix and unannotated callback inputs must already have types.
+    // Check map membership so an enclosing caller's type parameter remains
+    // usable as evidence, even in a recursive call to the same declaration.
+    let unresolved = growable<TypeParameterType>([param]);
+    for (var i = 0; i < index; i += 1) {
+      if (mentionsTypeParams(parameters[i], unresolved)) {
+        reportUninferredCallbackArgument(ctx, param, literal.loc);
+        return null;
+      }
+    }
+    for (let property in literal.properties) {
+      let {name, value} = property as PropertyAssignment;
+      if (let (true, field) = formal.properties.get(name.name)) {
+        let signature = unwrapAliases(field) as FunctionType;
+        let arrow = value as FunctionExpression;
+        for (var i = 0; i < arrow.params.length && i < signature.parameters.length; i += 1) {
+          if (arrow.params[i].typeAnnotation == null &&
+              mentionsTypeParams(signature.parameters[i], unresolved)) {
+            reportUninferredCallbackArgument(ctx, param, arrow.loc);
+            return null;
+          }
+        }
+      }
+    }
+    partialArgs.push(param);
+  }
+
+  // The closures see assignments, narrowings and moves from earlier arguments.
+  for (var i = 0; i < index; i += 1) {
+    let declared = parameters[i];
+    let expected = substituteTypeParams(typeParams, partialArgs, declared);
+    checkCallArgument(ctx, call.args[i], declared, expected, null, moves, call.loc);
+  }
+  let partial = substituteTypeParams(typeParams, partialArgs, formal) as RecordType;
+  let actual = collectCallbackRecord(ctx, literal, partial);
+  inferTypeArg(formal, actual, inferred);
+  return actual;
+}
+
 function checkCallExpressionInner(
   ctx: CheckerContext,
   call: CallExpression,
@@ -612,6 +730,13 @@ function checkCallExpressionInner(
       // type. The deferred slot in `argTypes` holds the raw parameter
       // type so overload applicability sees a matching shape.
       let ftTypeParams = ft.typeParameters;
+      let callbackIndex = callerArgCount - 1;
+      var callbackRecord: RecordLiteral | null = null;
+      if (typeArguments == null && ft.overloads == null && ftTypeParams != null &&
+          ftTypeParams.length > 0 && callbackIndex >= 0 && callbackIndex < ft.parameters.length &&
+          mentionsTypeParams(ft.parameters[callbackIndex], ftTypeParams)) {
+        callbackRecord = callbackRecordArgument(args[callbackIndex], ft.parameters[callbackIndex]);
+      }
       let deferredArgs = new Array<boolean>();
       for (var i = 0; i < args.length; i += 1) {
         let defer = if (ftTypeParams != null && ftTypeParams.length > 0 &&
@@ -621,6 +746,12 @@ function checkCallExpressionInner(
         } else {
           false
         };
+        // Calls with other deferred arguments keep their existing scheduling.
+        if (defer || (callbackRecord != null && ftTypeParams != null && i < callbackIndex &&
+            mentionsTypeParams(ft.parameters[i], ftTypeParams) &&
+            callbackRecordArgument(args[i], ft.parameters[i]) != null)) {
+          callbackRecord = null;
+        }
         deferredArgs.push(defer);
       }
       // The types a deferred argument was eventually checked at, by
@@ -643,7 +774,8 @@ function checkCallExpressionInner(
         let read = ft.overloads != null || (typeArguments == null &&
             ftTypeParams != null && ftTypeParams.length > 0 &&
             i < ft.parameters.length && mentionsTypeParams(ft.parameters[i], ftTypeParams));
-        if (deferredArgs[i] || (i >= callerArgCount && i < ft.parameters.length) ||
+        if ((callbackRecord != null && i == callbackIndex) ||
+            deferredArgs[i] || (i >= callerArgCount && i < ft.parameters.length) ||
             (!read && i < ft.parameters.length)) {
           argTypes.push(ft.parameters[i]);
         } else {
@@ -735,6 +867,7 @@ function checkCallExpressionInner(
       // The parameters as declared, before a generic call substitutes
       // its type arguments into them.
       let declaredParams = effectiveFt.parameters;
+      var callbackActual: RecordType | null = null;
 
       // Handle generic function calls.
       let typeParams = effectiveFt.typeParameters;
@@ -770,7 +903,9 @@ function checkCallExpressionInner(
             // are left out of this first round.
             let inferred = new Map<TypeParameterType, Type>();
             var anyDeferred = false;
-            for (var i = 0; i < callerArgCount && i < effectiveFt.parameters.length; i += 1) {
+            // A callback record takes its input evidence from caller-written prefix arguments.
+            let inferenceCount = if (callbackRecord != null) callbackIndex else callerArgCount;
+            for (var i = 0; i < inferenceCount && i < effectiveFt.parameters.length; i += 1) {
               if (i < deferredArgs.length && deferredArgs[i]) {
                 anyDeferred = true;
                 continue;
@@ -808,14 +943,26 @@ function checkCallExpressionInner(
               }
               ctx.setFlow(preDeferFlow);
             }
-            // Build type args array from inferred map.
+            if (callbackRecord != null) {
+              callbackActual = inferCallbackRecord(ctx, call, callbackRecord, callbackIndex,
+                  declaredParams, typeParams, inferred, moves);
+              if (callbackActual == null) { return new ErrorType(); }
+            }
             let typeArgs = new Array<Type>(typeParams.length);
             for (let typeParam in typeParams) {
-              typeArgs.push(if (inferred.has(typeParam)) {
-                inferred[typeParam];
+              if (let (true, arg) = inferred.get(typeParam)) {
+                if (callbackRecord != null && hasUnboundTypeParameter(ctx, arg)) {
+                  reportUninferredCallbackArgument(ctx, typeParam, callbackRecord.loc);
+                  return new ErrorType();
+                }
+                typeArgs.push(arg);
               } else {
-                new ErrorType() as Type;
-              });
+                if (callbackRecord != null) {
+                  reportUninferredCallbackArgument(ctx, typeParam, callbackRecord.loc);
+                  return new ErrorType();
+                }
+                typeArgs.push(new ErrorType());
+              }
             }
             // Same check as the explicit-argument branch above. A parameter
             // nothing could be inferred for is an ErrorType here, which
@@ -896,36 +1043,21 @@ function checkCallExpressionInner(
       ctx.setNodeType(callee, effectiveFt);
 
       // Check argument types (re-evaluating to apply generic substitutions and defaults).
-      var j = 0;
+      var j = if (callbackActual != null) callbackIndex else 0;
       while (j < originalActualCount && j < expectedCount) {
         let expectedParamType = effectiveFt.parameters[j];
         // A deferred closure the inference round already checked keeps
         // that result; re-checking its body here would report its
         // errors a second time.
-        let roundTwoType = if (j < deferredCheckedTypes.length) {
+        let roundTwoType = if (callbackRecord != null && callbackActual != null && j == callbackIndex) {
+          finishCallbackRecord(ctx, callbackRecord, callbackActual, expectedParamType as RecordType);
+        } else if (j < deferredCheckedTypes.length) {
           deferredCheckedTypes[j]
         } else {
           null
         };
-        let outerScopedArgument = ctx.scopedArgument;
-        if (j < declaredParams.length && scopedElementsExpected(declaredParams[j])) {
-          ctx.scopedArgument = args[j];
-        }
-        let argType = roundTwoType ?? checkExpression(ctx, args[j], expectedParamType);
-        ctx.scopedArgument = outerScopedArgument;
-        if (!isAssignableTo(ctx, argType, expectedParamType)) {
-          ctx.error(
-            "Type mismatch: argument '" + typeToString(argType) +
-            "' is not assignable to parameter '" + typeToString(expectedParamType) + "'.",
-            DiagnosticCode.TypeMismatch,
-            loc
-          );
-        } else {
-          adaptToExpected(ctx, args[j], argType, expectedParamType);
-        }
-        if (moves) {
-          recordArgumentMove(ctx, args[j], expectedParamType);
-        }
+        checkCallArgument(ctx, args[j], declaredParams[j], expectedParamType, roundTwoType, moves,
+            if (callbackRecord != null && j == callbackIndex) callbackRecord.loc else loc);
         j = j + 1;
       }
 

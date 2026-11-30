@@ -1,0 +1,35 @@
+// @mode: check
+
+class Item(value: i32)
+class Output<B, F>(value: B)
+
+function fold<A, B, F>(a: A,
+    h: {ok: (a: A) => Output<B, F>, err: (e: String) => Output<B, F>}): Output<B, F> {
+  return h.ok(a);
+}
+
+function apply<A, B>(a: A, h: {f: (a: A) => B}): B { return h.f(a); }
+function withoutInput<A>(h: {f: (a: A) => i32}): void {}
+
+function errors(): void {
+  let a = new Item(1);
+  fold(a, { // @error: Type mismatch
+    ok: (x) => new Output<i32, never>(x.value),
+    err: (e) => new Output<String, never>(e),
+  });
+  fold(a, { // @error: Type mismatch
+    ok: (x) => new Output<i32, never>(x.value),
+    err: (e) => new Output<i32, boolean>(2),
+  });
+  apply(a, {f: (x: String) => 1}); // @error: Type mismatch
+  apply(a, {f: (x) => x.missing}); // @error: Property 'missing' does not exist on type 'Item'
+  withoutInput({f: (x) => 1}); // @error: Cannot infer type argument 'A'
+  let standalone = {f: (x) => 1}; // @error: Parameter 'x' has no type annotation
+
+  fold(a, {ok: (x) => new Output<i32, never>(x.value)}); // @error: Type mismatch
+  apply(a, {
+    f: (x) => x.value,
+    f: (x) => x.value, // @error: Duplicate property 'f'
+    typo: () => 0, // @error: Field 'typo' is not in
+  });
+}
