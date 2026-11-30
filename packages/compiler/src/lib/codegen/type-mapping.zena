@@ -10,6 +10,7 @@ import {
   countCodegenSubstitution, classShapeStamp, interfaceShapeStamp, internFunctionType, mergeRow, mergeTupleRow,
   copyRecursiveAliasKeys, hasRecursiveAliasKeys, scopedFieldNames, typeContainsTypeParameter,
   instantiateTypeAliasType } from '../types.zena';
+import { createUnionType } from '../checker/unions.zena';
 import { 
   WasmModule, WasmStruct, WasmField, WasmSignature, WasmFunction, RecordDispatchInfo,
   sortWasmFields, WasmArray
@@ -643,7 +644,9 @@ function substituteTypeParamsInCodegenInner(
       if (!typesChanged) {
         return t;
       }
-      wasm.interner.union(newTypes)
+      // Match checker substitution before the union becomes part of a
+      // specialization key. Box<Reader | never> must name Box<Reader>.
+      createUnionType(newTypes, null, null, wasm.interner)
     }
     case RecordType as rec: {
       var propsChanged = false;
