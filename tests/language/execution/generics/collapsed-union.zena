@@ -1,0 +1,34 @@
+// @mode: run
+// @stdout: disk
+
+final class Reader {}
+final class Writer {}
+
+final class Box<R> {
+  text: String;
+  new(this.text);
+}
+
+function read<Rest extends anyref>(box: Box<Reader | Rest>): String {
+  return box.text;
+}
+
+function isReaderBox(value: anyref): boolean {
+  return value is Box<Reader>;
+}
+
+export function main(): void {
+  let reader = new Box<Reader>('disk');
+  console.log(read<never>(reader));
+  if (read<Reader>(reader) != 'disk') {
+    throw new Error('Substitution left a duplicate union member');
+  }
+
+  let both = new Box<Reader | Writer>('both');
+  if (read<Reader | Writer>(both) != 'both') {
+    throw new Error('Substitution left a nested union');
+  }
+  if (!isReaderBox(reader) || isReaderBox(both)) {
+    throw new Error('A union with two distinct members needs its own Box specialization');
+  }
+}

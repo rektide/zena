@@ -5,7 +5,7 @@ import {
   BoolLiteralType, BooleanType, ClassType, ErrorType, F64Type, HoleType,
   I32Type, InlineRecordType, InlineTupleType as InlineTupleT, InterfaceType, NeverType,
   NullType, NumLiteralType, StringLiteralType, TupleType as TupleT, Type,
-  TypeAliasType, TypeParameterType, UnionType as UnionT, UnknownType, V128Type, VoidType, baseType,
+  TypeAliasType, TypeInterner, TypeParameterType, UnionType as UnionT, UnknownType, V128Type, VoidType, baseType,
   integerLiteralMagnitude, isBigIntLiteralRaw, isIntegerType, isNumericType, isOwnershipWrapper,
   ownershipHandleInner, typeToString, unwrapAliases
 } from '../types.zena';
@@ -165,7 +165,11 @@ function foldClassesIntoSupertypes(members: GrowableArray<Type>, ctx: CheckerCon
   return kept;
 }
 
-export function createUnionType(types: Array<Type>, ctx: CheckerContext | null = null, loc: SourceLocation | null = null): Type {
+/** Codegen supplies an interner without a checker context when substituting type arguments. */
+export function createUnionType(
+  types: Array<Type>, ctx: CheckerContext | null = null, loc: SourceLocation | null = null,
+  interner: TypeInterner | null = null
+): Type {
   var deduped = new Array<Type>();
   var hasBoolean = false;
 
@@ -304,7 +308,8 @@ export function createUnionType(types: Array<Type>, ctx: CheckerContext | null =
     }
   }
 
-  return if (ctx != null) ctx.interner.union(deduped) else new UnionT(deduped);
+  let unionInterner = ctx?.interner ?? interner;
+  return if (unionInterner != null) unionInterner.union(deduped) else new UnionT(deduped);
 }
 
 /**
