@@ -319,6 +319,18 @@ In a call with no explicit type arguments, inference fills what it can before
 defaults apply. For `<T, U = T>`, if the call infers `T` as `String` and does
 not infer `U`, then `U` defaults to `String`.
 
+For a non-overloaded generic function that takes a closed record of callbacks
+as its last argument, earlier arguments can supply the callback input types.
+Callback returns can then supply the remaining type arguments.
+
+```zena
+function apply<A, B>(input: A, handlers: {convert: (value: A) => B}): B {
+  return handlers.convert(input);
+}
+
+let message = apply(42, {convert: (value) => `Count: ${value}`});
+```
+
 ### Constrained Generics
 
 Type parameters can be constrained using `extends` to require certain

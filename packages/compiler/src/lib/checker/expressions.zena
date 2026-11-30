@@ -185,11 +185,18 @@ export function checkExpression(ctx: CheckerContext, expr: Expression, expectedT
   return t;
 }
 
+/** Collect a callback record's actual field types before its call signature is fixed. */
+export function collectCallbackRecord(ctx: CheckerContext, literal: RecordLiteral,
+    expected: RecordT): RecordT {
+  return checkExpressionInner(ctx, literal, expected, false, true) as RecordT;
+}
+
 function checkExpressionInner(
   ctx: CheckerContext,
   expr: Expression,
   expectedType: Type | null,
-  inChain: boolean = false
+  inChain: boolean = false,
+  collectRecordFields: boolean = false
 ): Type {
   if (expectedType != null) {
     let matched = getMatchedLiteralType(expr, expectedType);
@@ -1253,7 +1260,7 @@ function checkExpressionInner(
             propExpected = expectedProps[name.name];
           }
           let valType = checkExpression(ctx, value, propExpected);
-          if (propExpected != null) {
+          if (!collectRecordFields && propExpected != null) {
             checkAndRegisterInterfaceAdaptation(ctx, value, valType, propExpected);
           }
           propTypes[name.name] = valType;
@@ -1347,7 +1354,7 @@ function checkExpressionInner(
         }
       }
     }
-    if (baseExpected is RecordT && isAssignableTo(ctx, recT, baseExpected)) {
+    if (!collectRecordFields && baseExpected is RecordT && isAssignableTo(ctx, recT, baseExpected)) {
       // A literal is a closed record; packing it into an existential
       // is the conversion at the use, not the literal's type.
       if (!baseExpected.isExistential) {
