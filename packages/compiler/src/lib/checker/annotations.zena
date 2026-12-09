@@ -564,11 +564,43 @@ function isBodyOf(parent: Node, child: Node): boolean {
 }
 
 /**
+ * Whether following default-type references from `params[start]` reaches
+ * `params[target]` in one or more hops.
+ */
+function defaultReachesParam(
+  params: Array<TypeParameterType>,
+  start: i32,
+  target: i32
+): boolean {
+  let n = params.length;
+  let visited = new Array<boolean>(n);
+  for (var i = 0; i < n; i += 1) {
+    visited.push(false);
+  }
+  let worklist = growable<i32>([start]);
+  while (worklist.length > 0) {
+    let cur = worklist.pop();
+    let {defaultType} = params[cur];
+    if (defaultType == null) { continue; }
+    for (var j = 0; j < n; j += 1) {
+      if (mentionsTypeParams(defaultType, growable<TypeParameterType>([params[j]]))) {
+        if (j == target) { return true; }
+        if (!visited[j]) {
+          visited[j] = true;
+          worklist.push(j);
+        }
+      }
+    }
+  }
+  return false;
+}
+
+/**
  * The canonical `TypeParameterType`s a declaration's type parameters
  * stand for, each declared in the current type scope. Every parameter
- * is created before any bound resolves, so a bound may name a parameter
- * declared after it; a default may only refer to earlier parameters so
- * left-to-right substitution never leaves an unbound type parameter. A
+ * is created before any bound or default resolves, so both bounds and
+ * acyclic defaults may name parameters declared after them; circular
+ * default dependencies are rejected and replaced with `ErrorType`. A
  * bound names a class, not a value, so a resource class is spellable in
  * one, as in an extends clause. Null for a declaration with no parameters.
  */
@@ -598,21 +630,20 @@ export function resolveTypeParameters(
     }
     let defaultAnn = tp.defaultType;
     if (defaultAnn != null) {
-      let resolved = resolveTypeAnnotation(ctx, defaultAnn, false);
-      let forbidden = new Array<TypeParameterType>(params.length - i);
-      for (var k = i; k < params.length; k += 1) {
-        forbidden.push(params[k]);
-      }
-      if (mentionsTypeParams(resolved, forbidden)) {
-        ctx.error(
-          `Default type for '${tp.name}' can only refer to earlier type parameters.`,
-          DiagnosticCode.TypeMismatch,
-          defaultAnn.loc
-        );
-        params[i].defaultType = new ErrorType();
-      } else {
-        params[i].defaultType = resolved;
-      }
+      params[i].defaultType = resolveTypeAnnotation(ctx, defaultAnn, false);
+    }
+  }
+  // Break any circular default dependency in declaration order so the
+  // remaining default graph is a DAG and cannot leak unbound parameters.
+  for (var i = 0; i < declared.length; i += 1) {
+    let defaultAnn = declared[i].defaultType;
+    if (defaultAnn != null && defaultReachesParam(params, i, i)) {
+      ctx.error(
+        `Default type for '${declared[i].name}' has a circular dependency.`,
+        DiagnosticCode.TypeMismatch,
+        defaultAnn.loc
+      );
+      params[i].defaultType = new ErrorType();
     }
   }
   return params;

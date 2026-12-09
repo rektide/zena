@@ -1352,9 +1352,9 @@ In a generic call or `new` expression without explicit type arguments, a type
 parameter declared with a default uses it if inference leaves that parameter
 unset. Explicit calls may also omit trailing type arguments that have defaults.
 For example, with `<T, Out extends T = T>`, if the call infers `T` as `String`
-and leaves `Out` unset, `Out` defaults to `String`. Defaults can refer to
-earlier type parameters, not to themselves or later parameters, and both
-inferred and defaulted arguments must satisfy their constraints.
+and leaves `Out` unset, `Out` defaults to `String`. Defaults can refer to other
+type parameters as long as there is no circular dependency, and both inferred
+and defaulted arguments must satisfy their constraints.
 
 ### Argument Adaptation
 

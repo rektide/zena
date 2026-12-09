@@ -1,0 +1,88 @@
+// @mode: check
+
+final class Witness<T> {}
+final class Reader {}
+final class Other {}
+
+// Forward reference to an inferred later type parameter.
+function forwardInferred<Out = T, T>(value: T): Witness<Out> {
+  return new Witness<Out>();
+}
+
+let f1: Witness<String> = forwardInferred('ok');
+let f2: Witness<i32> = forwardInferred(42);
+let fBad: Witness<i32> = forwardInferred('ok'); // @error: Type mismatch
+
+// Multi-hop forward default chain (both inferred and explicit partial).
+function forwardChain<A = B, B = C, C = String>(): (Witness<A>, Witness<B>, Witness<C>) {
+  return (new Witness<A>(), new Witness<B>(), new Witness<C>());
+}
+
+let (cA, cB, cC) = forwardChain();
+let checkCA: Witness<String> = cA;
+let checkCB: Witness<String> = cB;
+let checkCC: Witness<String> = cC;
+
+let (pA, pB, pC) = forwardChain<i32>();
+let checkPA: Witness<i32> = pA;
+let checkPB: Witness<String> = pB;
+let checkPC: Witness<String> = pC;
+
+// Forward default referencing a constraint still checks the bound.
+function boundedForward<Out extends Reader = T, T>(value: T): Witness<Out> {
+  return new Witness<Out>();
+}
+
+let bfGood: Witness<Reader> = boundedForward(new Reader());
+let bfBad = boundedForward(new Other()); // @error: Type 'Other' does not satisfy constraint 'Reader' for type parameter 'Out'.
+
+// Forward defaults on classes (annotations, `new`, and partial explicit args).
+class ForwardBox<A = B, B = String> {}
+
+let fb1 = new ForwardBox();
+let checkFB1: ForwardBox<String, String> = fb1;
+let fb2: ForwardBox = new ForwardBox<String, String>();
+let fb3: ForwardBox<i32> = new ForwardBox<i32, String>();
+
+class ForwardInferredClass<Out = T, T> {
+  value: T;
+  new(this.value);
+}
+
+let fic = new ForwardInferredClass(42);
+let checkFIC: ForwardInferredClass<i32, i32> = fic;
+
+// Forward defaults on type aliases.
+type ForwardPair<A = B, B = i32> = (A, B);
+let fp1: ForwardPair = (1, 2);
+let fp2: ForwardPair<String> = ('a', 2);
+
+// Self, 2-cycle, 3-cycle, and into-cycle dependencies are caught cleanly.
+function selfCycle<T = T>(): Witness<T> { // @error: Default type for 'T' has a circular dependency.
+  return new Witness<T>();
+}
+
+function twoCycle<A = B, B = A>(): Witness<A> { // @error: Default type for 'A' has a circular dependency.
+  return new Witness<A>();
+}
+
+function threeCycle<A = Witness<C>, B = A, C = B>(): Witness<A> { // @error: Default type for 'A' has a circular dependency.
+  return new Witness<A>();
+}
+
+// `Lead` depends on a cycle (`A <-> B`) without being part of it: only `A` reports the cycle.
+function leadIntoCycle<Lead = A, A = B, B = A>(): Witness<Lead> { // @error: Default type for 'A' has a circular dependency.
+  return new Witness<Lead>();
+}
+
+class CyclicClass<A = B, B = A> {} // @error: Default type for 'A' has a circular dependency.
+
+// Calling cyclic or uninferred forward-default functions does not leak unbound TypeParameterTypes.
+let afterCycle = twoCycle();
+let afterLead = leadIntoCycle();
+
+function openForward<Out = T, T>(): Witness<Out> {
+  return new Witness<Out>();
+}
+
+let afterOpen = openForward();

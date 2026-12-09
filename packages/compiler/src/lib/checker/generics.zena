@@ -329,27 +329,76 @@ export function anyTypeParamHasDefault(typeParams: Array<TypeParameterType>): bo
   return false;
 }
 
+function resolveDefaultSlot(
+  typeParams: Array<TypeParameterType>,
+  resolved: GrowableArray<Type | null>,
+  resolving: GrowableArray<boolean>,
+  index: i32
+): Type {
+  let existing = resolved[index];
+  if (existing != null) { return existing; }
+  if (resolving[index]) { return new ErrorType(); }
+  let {defaultType} = typeParams[index];
+  if (defaultType == null) {
+    let err = new ErrorType();
+    resolved[index] = err;
+    return err;
+  }
+  resolving[index] = true;
+  for (var j = 0; j < typeParams.length; j += 1) {
+    if (resolved[j] == null &&
+        mentionsTypeParams(defaultType, growable<TypeParameterType>([typeParams[j]]))) {
+      resolveDefaultSlot(typeParams, resolved, resolving, j);
+    }
+  }
+  let subArgs = new Array<Type>(typeParams.length);
+  for (var j = 0; j < typeParams.length; j += 1) {
+    subArgs.push(resolved[j] ?? new ErrorType() as Type);
+  }
+  let result = substituteTypeParams(typeParams, subArgs, defaultType);
+  resolving[index] = false;
+  resolved[index] = result;
+  return result;
+}
+
+/**
+ * Fill every `null` slot in `resolved` from its type parameter's default in
+ * dependency order (so acyclic forward references resolve before their users).
+ */
+function resolveDefaultsInDependencyOrder(
+  typeParams: Array<TypeParameterType>,
+  resolved: GrowableArray<Type | null>
+) {
+  let n = typeParams.length;
+  let resolving = new Array<boolean>(n);
+  for (var i = 0; i < n; i += 1) {
+    resolving.push(false);
+  }
+  let result = new Array<Type>(n);
+  for (var i = 0; i < n; i += 1) {
+    result.push(resolveDefaultSlot(typeParams, resolved, resolving, i));
+  }
+  return result;
+}
+
 /**
  * Build the type-argument array for an inferred generic call or `new`,
- * resolving defaults in declaration order so a default can refer to
- * earlier inferred or defaulted type arguments.
+ * resolving defaults in dependency order so a default can refer to
+ * any other inferred or defaulted type argument without cycles.
  */
 export function resolveInferredTypeArguments(
   typeParams: Array<TypeParameterType>,
   inferred: HashMap<TypeParameterType, Type>
 ): GrowableArray<Type> {
-  let typeArgs = new Array<Type>(typeParams.length);
+  let resolved = new Array<Type | null>(typeParams.length);
   for (let typeParam in typeParams) {
-    let {defaultType} = typeParam;
-    typeArgs.push(if (let (true, inferredType) = inferred.get(typeParam)) {
+    resolved.push(if (let (true, inferredType) = inferred.get(typeParam)) {
       inferredType;
-    } else if (defaultType != null) {
-      substituteTypeParams(typeParams, typeArgs, defaultType);
     } else {
-      new ErrorType() as Type;
+      null;
     });
   }
-  return typeArgs;
+  return resolveDefaultsInDependencyOrder(typeParams, resolved);
 }
 
 /**
@@ -495,21 +544,33 @@ export function applyAndCheckTypeArguments(
   site: Node | null = null
 ): void {
   // Apply defaults if type arguments are missing
-  for (var i = typeArgs.length; i < typeParams.length; i += 1) {
-    let param = typeParams[i];
-    let {defaultType} = param;
-    if (defaultType != null) {
-      typeArgs.push(substituteTypeParams(typeParams, typeArgs, defaultType));
-    } else {
-      ctx.error(
-        `Expected ${typeParams.length} type arguments, but got ${i}.`,
-        DiagnosticCode.ArgumentCountMismatch,
-        loc
-      );
+  let providedCount = typeArgs.length;
+  if (providedCount < typeParams.length) {
+    var missingRequired = false;
+    for (var i = providedCount; i < typeParams.length; i += 1) {
+      if (typeParams[i].defaultType == null) {
+        ctx.error(
+          `Expected ${typeParams.length} type arguments, but got ${providedCount}.`,
+          DiagnosticCode.ArgumentCountMismatch,
+          loc
+        );
+        missingRequired = true;
+        break;
+      }
+    }
+    if (missingRequired) {
       while (typeArgs.length < typeParams.length) {
         typeArgs.push(new ErrorType());
       }
-      break;
+    } else {
+      let resolved = new Array<Type | null>(typeParams.length);
+      for (var i = 0; i < typeParams.length; i += 1) {
+        resolved.push(if (i < providedCount) typeArgs[i] else null);
+      }
+      let full = resolveDefaultsInDependencyOrder(typeParams, resolved);
+      for (var i = providedCount; i < typeParams.length; i += 1) {
+        typeArgs.push(full[i]);
+      }
     }
   }
 

@@ -812,8 +812,8 @@ function checkCallExpressionInner(
               }
               ctx.setFlow(preDeferFlow);
             }
-            // Resolve defaults in declaration order so they can refer to
-            // earlier inferred or defaulted arguments.
+            // Resolve defaults in dependency order so they can refer to
+            // other inferred or defaulted arguments.
             let typeArgs = resolveInferredTypeArguments(typeParams, inferred);
             // Same check as the explicit-argument branch above. A parameter
             // with neither an inferred type nor a default is an ErrorType

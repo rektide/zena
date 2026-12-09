@@ -318,8 +318,8 @@ subclass's `Base` type arguments.
 In a generic call or `new` expression without explicit type arguments,
 inference fills what it can before defaults apply; explicit calls may also omit
 trailing defaulted arguments. For `<T, U = T>`, if `T` is `String` and `U` is
-unset, then `U` defaults to `String`. Defaults can refer only to earlier type
-parameters.
+unset, then `U` defaults to `String`. Defaults can refer to other type
+parameters without circular dependencies.
 
 ### Constrained Generics
 
