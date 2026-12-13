@@ -1,0 +1,40 @@
+// @mode: run
+// @stdout: ok:42:chain:box
+
+final class Tag<T>(label: String)
+
+function forwardInferred<Out = T, T>(value: T, label: String): Tag<Out> {
+  return new Tag<Out>(label);
+}
+
+function forwardChain<A = B, B = String>(label: String): (Tag<A>, Tag<B>) {
+  return (new Tag<A>(label), new Tag<B>(label));
+}
+
+class ForwardHolder<Out = T, T> {
+  value: T;
+  new(this.value);
+}
+
+function readStringTag(t: Tag<String>): String {
+  return t.label;
+}
+
+function readIntHolder(h: ForwardHolder<i32, i32>): i32 {
+  return h.value;
+}
+
+function readStringHolder(h: ForwardHolder<String, String>): String {
+  return h.value;
+}
+
+export function main(): void {
+  let t1 = forwardInferred('sample', 'ok');
+  let h1 = new ForwardHolder(42);
+  let (tA, tB) = forwardChain('chain');
+  let h2 = new ForwardHolder('box');
+  if (readStringTag(tA) != readStringTag(tB)) {
+    throw new Error('Expected forward-defaulted tags to match');
+  }
+  console.log(`${readStringTag(t1)}:${readIntHolder(h1)}:${readStringTag(tA)}:${readStringHolder(h2)}`);
+}
