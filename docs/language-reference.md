@@ -1240,6 +1240,26 @@ A type parameter that appears only in the closure's own parameter types has
 nothing to infer it, so the closure's parameters keep the bare type parameter
 as their type and member access on them is an error.
 
+The same two-pass inference applies to record literals that contain non-generic
+arrow fields facing a record parameter in an inferred generic call or `new`
+expression. Other arguments (and the receiver on a generic method) fix the
+callback parameter types, and the callbacks' return types bind any remaining
+type parameters:
+
+```zena
+function apply<A, B>(input: A, handlers: {convert: (value: A) => B}): B {
+  return handlers.convert(input);
+}
+
+let message = apply(42, {convert: (value) => `Count: ${value}`});
+```
+
+Here `value` has type `i32` and the callback return infers `B = String`. When
+several callbacks mention the same type parameter, each must satisfy the
+inferred signature; inference does not form a union of their return types. If a
+required type parameter remains uninferred, the call reports an error asking for
+explicit type arguments.
+
 **When contextual typing is not available**, parameter types must be explicit:
 
 ```zena
