@@ -1,6 +1,6 @@
 import { HashMap, HashSet, Set } from 'zena:collections';
 import { growable } from 'zena:core';
-import { Expression, FunctionExpression, Node, SourceLocation, TypeAnnotation } from '../ast.zena';
+import { Expression, FunctionExpression, Node, PropertyAssignment, RecordLiteral, SourceLocation, TypeAnnotation } from '../ast.zena';
 import {
   ArrayType, BoolLiteralType, BooleanType, ClassType, ConditionalConstraintInfo, EnumType, ErrorType,
   F32Type, F64Type, FunctionType, HoleType, I16Type, I32Type, I64Type, I8Type,
@@ -8,7 +8,7 @@ import {
   NeverType, NullType, NumLiteralType, RecordType as RecordT, StringLiteralType, ThisType,
   TupleType as TupleT, Type, TypeAliasType, TypeId, TypeParameterType, U16Type,
   U32Type, U64Type, U8Type, UnionType as UnionT, UnknownType, VoidType, applyTypeIntrinsic,
-  inlineOf, instantiateClassType, instantiateFunctionType,
+  baseType, inlineOf, instantiateClassType, instantiateFunctionType,
   instantiateInterfaceType, instantiateMixinType, instantiateTypeAliasType,
   internFunctionType, isOwnershipWrapper, mentionsTypeParams, mergeRow,
   mergeTupleRow, ownershipHandleInner, typeContainsTypeParameter, typeToString, unwrapAliases
@@ -1753,10 +1753,43 @@ function selfTypeOfInterface(ifaceType: InterfaceType) {
  * class.
  */
 /**
+ * Whether `arg` is a record literal containing non-generic arrow fields facing
+ * a record parameter with matching function fields. Deferred during generic
+ * call and constructor inference so other arguments fix callback input types
+ * before the arrows are checked once and adapted against the final signature.
+ */
+export function isDeferredCallbackRecord(arg: Expression, param: Type): boolean {
+  if (!(arg is RecordLiteral) || arg.properties.length == 0) {
+    return false;
+  }
+  let baseParam = baseType(unwrapAliases(subtractNullFromType(param)));
+  if (!(baseParam is RecordT) || baseParam.isExistential) {
+    return false;
+  }
+  var hasCallback = false;
+  for (let property in arg.properties) {
+    if (let PropertyAssignment {name, value} = property) {
+      if (value is FunctionExpression) {
+        let typeParameters = value.typeParameters;
+        if (typeParameters != null && typeParameters.length > 0) {
+          return false;
+        }
+        if (let (true, fieldType) = baseParam.properties.get(name.name)) {
+          if (unwrapAliases(subtractNullFromType(fieldType)) is FunctionType) {
+            hasCallback = true;
+          }
+        }
+      }
+    }
+  }
+  return hasCallback;
+}
+
+/**
  * Infers generic class/interface constructor type arguments in two passes:
- * non-closure arguments run first, then closure arguments are checked with
- * their contextual parameter types (with bindings inferred so far substituted
- * in) so unannotated closure parameters can be inferred from context.
+ * non-closure arguments run first, then closure and callback-record arguments
+ * are checked with their contextual parameter types (with bindings inferred so
+ * far substituted in) so unannotated callback parameters infer from context.
  */
 function inferConstructorTypeArgs(
   ctx: CheckerContext,
@@ -1765,11 +1798,11 @@ function inferConstructorTypeArgs(
   args: GrowableArray<Expression>,
   inferred: HashMap<TypeParameterType, Type>
 ): void {
-  let deferred = new Array<i32>();
+  let deferred = new GrowableArray<i32>();
   ctx.pushInferenceTypeParams(typeParams);
   var ai = 0;
   while (ai < args.length && ai < params.length) {
-    if (args[ai] is FunctionExpression) {
+    if (args[ai] is FunctionExpression || isDeferredCallbackRecord(args[ai], params[ai])) {
       deferred.push(ai);
     } else {
       let argType = checkExpression(ctx, args[ai], null);
@@ -1779,7 +1812,7 @@ function inferConstructorTypeArgs(
   }
   ctx.popInferenceTypeParams();
   for (let idx in deferred) {
-    let partialArgs = new Array<Type>(typeParams.length);
+    let partialArgs = new GrowableArray<Type>(typeParams.length);
     let unsolved = new GrowableArray<TypeParameterType>();
     for (let tp in typeParams) {
       if (inferred.has(tp)) {
@@ -1793,7 +1826,13 @@ function inferConstructorTypeArgs(
     if (unsolved.length > 0) { ctx.pushInferenceTypeParams(unsolved); }
     let argType = checkExpression(ctx, args[idx], partialParam);
     if (unsolved.length > 0) { ctx.popInferenceTypeParams(); }
-    inferTypeArg(params[idx], inferredArgumentType(argType), inferred);
+    let fromDeferred = new HashMap<TypeParameterType, Type>();
+    inferTypeArg(params[idx], inferredArgumentType(argType), fromDeferred);
+    for (let {key, value} in fromDeferred) {
+      if (!inferred.has(key) && !mentionsTypeParams(value, unsolved)) {
+        inferred[key] = value;
+      }
+    }
   }
 }
 

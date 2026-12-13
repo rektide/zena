@@ -1,0 +1,123 @@
+// @mode: run
+// @result: 0
+
+class Item(value: i32)
+class Input<A, E>(value: A, error: E)
+class Output<B, F>(value: B)
+class Tag<T> {}
+
+type Matcher<A, B, E, F> = {
+  ok: (a: A) => Output<B, F>,
+  err: (e: E) => Output<B, F>,
+};
+
+final class BoxedEffect<A, E> {
+  value: A;
+  error: E;
+  new(this.value, this.error);
+
+  matchWith<B, F>(handlers: Matcher<A, B, E, F>): Output<B, F> {
+    return handlers.ok(this.value);
+  }
+}
+
+final class Runner<A, B> {
+  result: B;
+  new(input: A, handlers: {run: (value: A) => B}) : result = handlers.run(input);
+}
+
+function apply<A, B>(a: A, h: {f: (x: A) => B}) {
+  return h.f(a);
+}
+
+function applyFirst<A, B>(h: {f: (x: A) => B}, a: A) {
+  return h.f(a);
+}
+
+function applyAfter<A, B>(a: A, tag: i32, h: {f: (x: A) => B}) {
+  return h.f(a);
+}
+
+function applyMixed<A, B>(a: A, h: {prefix: String, f: (x: A) => B}) {
+  return `${h.prefix}:${h.f(a)}`;
+}
+
+function applyNullable<A, B>(a: A, h: {f: (x: A) => B} | null, fallback: B) {
+  return if (h != null) h.f(a) else fallback;
+}
+
+function foldMiddle<A, B, E, F>(
+  p: Input<A, E>,
+  h: Matcher<A, B, E, F>,
+  bad: boolean
+) {
+  return if (bad) h.err(p.error) else h.ok(p.value);
+}
+
+function tagReturn<T>(h: {f: () => T}) {
+  return new Tag<T>();
+}
+
+function forward<T>(value: T) {
+  return apply(value, {f: (input) => input});
+}
+
+function recovered(p: Output<i32, never>) { return p.value; }
+function replaced(p: Output<i32, boolean>) { return p.value; }
+
+export function main(): i32 {
+  // Annotated callback and arity-adapted zero-arg callback.
+  if (apply(40, {f: (n: i32): i32 => n + 2}) != 42) { return 1; }
+  if (apply(40, {f: () => 42}) != 42) { return 2; }
+  if (applyFirst({f: (n: i32): i32 => n + 2}, 40) != 42) { return 3; }
+
+  // Unannotated callback in first position, inferred from trailing data arg.
+  if (applyFirst({f: (n) => n.value + 2}, new Item(40)) != 42) { return 4; }
+
+  // Closure capturing a variable narrowed by an earlier call argument.
+  var item: Item | null = null;
+  let tag = true;
+  let captured = applyAfter(
+    2,
+    if (tag) { item = new Item(40); 0 } else { item = new Item(1); 1 },
+    {f: (n) => item.value + n}
+  );
+  if (captured != 42) { return 5; }
+
+  // Enclosing generic caller's type parameter stays valid evidence.
+  if (forward(42) != 42) { return 6; }
+
+  // Two-field matcher in middle position, aliased record type, reversed field order.
+  let p = new Input<Item, String>(new Item(40), 'bad');
+  let noError = foldMiddle(p, {
+    ok: (a) => new Output<i32, never>(a.value),
+    err: (e) => new Output<i32, never>(if (e == 'bad') 2 else 0),
+  }, false);
+  let otherError = foldMiddle(p, {
+    err: (e) => new Output<i32, boolean>(if (e == 'bad') 2 else 0),
+    ok: (a) => new Output<i32, boolean>(a.value),
+  }, true);
+  if (recovered(noError) + replaced(otherError) != 42) { return 7; }
+
+  // Generic method with callback record (inputs already fixed by receiver).
+  let eff = new BoxedEffect<Item, String>(new Item(42), 'err');
+  let matched = eff.matchWith({
+    ok: (a) => new Output<i32, never>(a.value),
+    err: (e) => new Output<i32, never>(0),
+  });
+  if (recovered(matched) != 42) { return 8; }
+
+  // Mixed non-arrow + arrow fields and nullable record parameter.
+  if (applyMixed(new Item(7), {prefix: 'v', f: (x) => x.value}) != 'v:7') { return 9; }
+  if (applyNullable(new Item(9), {f: (x) => x.value}, 0) != 9) { return 10; }
+
+  // Arrow returning `never` preserves `never` instead of taking raw `T`.
+  let neverTag: anyref = tagReturn({f: (): never => { throw new Error('not called'); }});
+  if (!(neverTag is Tag<never>)) { return 11; }
+
+  // Generic class constructor with callback record.
+  let runner = new Runner(new Item(41), {run: (x) => x.value + 1});
+  if (runner.result != 42) { return 12; }
+
+  return 0;
+}

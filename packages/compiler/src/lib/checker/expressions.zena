@@ -41,7 +41,7 @@ import { checkCallExpression, checkNewExpression } from './calls.zena';
 import { CheckerContext } from './context.zena';
 import { checkFunctionExpression } from './functions.zena';
 import { rejectInlineFunctionValue } from './inline.zena';
-import { classMemberIsActive, findUnsatisfiedMemberConstraint, selfTypeOfClass, substituteThisType, substituteTypeParams } from './generics.zena';
+import { classMemberIsActive, findUnsatisfiedMemberConstraint, hasUnboundTypeParameter, selfTypeOfClass, substituteThisType, substituteTypeParams } from './generics.zena';
 import {
   argumentAdaptsToParameter, checkIntegerLiteral, checkLiteralBeside, extractContextualRangeBoundType,
   getMatchedLiteralType, isContextTypedNumber, isIntLiteralExpr,
@@ -1240,7 +1240,7 @@ function checkExpressionInner(
     };
     let recordExpected: Type | null = discriminated ?? expectedType;
     let baseExpected: Type | null = if (recordExpected != null) {
-      baseType(unwrapAliases(recordExpected))
+      baseType(unwrapAliases(subtractNullFromType(recordExpected)))
     } else {
       null
     };
@@ -1281,7 +1281,7 @@ function checkExpressionInner(
             propExpected = expectedProps[name.name];
           }
           let valType = checkExpression(ctx, value, propExpected);
-          if (propExpected != null) {
+          if (propExpected != null && !hasUnboundTypeParameter(ctx, propExpected)) {
             checkAndRegisterInterfaceAdaptation(ctx, value, valType, propExpected);
           }
           propTypes[name.name] = valType;
@@ -1375,7 +1375,8 @@ function checkExpressionInner(
         }
       }
     }
-    if (baseExpected is RecordT && isAssignableTo(ctx, recT, baseExpected)) {
+    if (baseExpected is RecordT && !hasUnboundTypeParameter(ctx, baseExpected) &&
+        isAssignableTo(ctx, recT, baseExpected)) {
       // A literal is a closed record; packing it into an existential
       // is the conversion at the use, not the literal's type.
       if (!baseExpected.isExistential) {
