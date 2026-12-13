@@ -370,7 +370,8 @@ In a generic call or `new` expression without explicit type arguments, arguments
 infer type parameters first, the expected return type fills what remains unset,
 and defaults apply last; explicit calls may also omit trailing defaulted
 arguments. For `<T, U = T>`, if `T` is `String` and `U` is unset, then `U`
-defaults to `String`. Defaults can refer only to earlier type parameters.
+defaults to `String`. Defaults can refer to other type parameters without
+circular dependencies.
 
 ### Constrained Generics
 
