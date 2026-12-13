@@ -9,9 +9,11 @@ function forwardInferred<Out = T, T>(value: T): Witness<Out> {
   return new Witness<Out>();
 }
 
-let f1: Witness<String> = forwardInferred('ok');
-let f2: Witness<i32> = forwardInferred(42);
-let fBad: Witness<i32> = forwardInferred('ok'); // @error: Type mismatch
+let f1 = forwardInferred('ok');
+let f2 = forwardInferred(42);
+let checkF1: Witness<String> = f1;
+let checkF2: Witness<i32> = f2;
+let fBad: Witness<i32> = f1; // @error: Type mismatch
 
 // Multi-hop forward default chain (both inferred and explicit partial).
 function forwardChain<A = B, B = C, C = String>(): (Witness<A>, Witness<B>, Witness<C>) {
