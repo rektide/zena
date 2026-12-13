@@ -1353,10 +1353,10 @@ infer type parameters first, the expected return type fills any parameters still
 unset, and declared defaults fill what remains. Explicit calls may also omit
 trailing type arguments that have defaults. For example, with
 `<T, Out extends T = T>`, if the call infers `T` as `String` and leaves `Out`
-unset, `Out` defaults to `String`. Defaults can refer to earlier type
-parameters, not to themselves or later parameters, and must satisfy their
-declared constraints at the declaration site. Both inferred and defaulted
-arguments must satisfy their constraints at the call site.
+unset, `Out` defaults to `String`. Defaults can refer to other type parameters
+as long as there is no circular dependency. They must satisfy their declared
+constraints at the declaration site. Both inferred and defaulted arguments
+must satisfy their constraints at the call site.
 
 ### Argument Adaptation
 
