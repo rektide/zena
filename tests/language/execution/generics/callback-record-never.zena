@@ -1,0 +1,14 @@
+// @mode: run
+// @stdout: true
+
+class Tag<T> {}
+
+function tagReturn<T>(h: {f: () => T}): Tag<T> {
+  return new Tag<T>();
+}
+
+export function main(): void {
+  let tag = tagReturn({f: (): never => { throw new Error('not called'); }});
+  let erased: anyref = tag;
+  console.log(`${erased is Tag<never>}`);
+}

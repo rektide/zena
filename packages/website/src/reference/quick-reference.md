@@ -319,6 +319,18 @@ and defaults apply last; explicit calls may also omit trailing defaulted
 arguments. For `<T, U = T>`, if `T` is `String` and `U` is unset, then `U`
 defaults to `String`. Defaults can refer only to earlier type parameters.
 
+For a non-overloaded generic function that takes a closed record of callbacks
+as its last argument, earlier arguments can supply the callback input types.
+Callback returns can then supply more type arguments.
+
+```zena
+function apply<A, B>(input: A, handlers: {convert: (value: A) => B}): B {
+  return handlers.convert(input);
+}
+
+let message = apply(42, {convert: (value) => `Count: ${value}`});
+```
+
 ### Constrained Generics
 
 Type parameters can be constrained using `extends` to require certain

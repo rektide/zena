@@ -1,0 +1,27 @@
+// @mode: run
+// @stdout: 42
+
+class Item(value: i32)
+class Input<A, E>(value: A, error: E)
+class Output<B, F>(value: B)
+
+function fold<A, B, E, F>(p: Input<A, E>, bad: boolean,
+    h: {ok: (a: A) => Output<B, F>, err: (e: E) => Output<B, F>}): Output<B, F> {
+  return if (bad) h.err(p.error) else h.ok(p.value);
+}
+
+function recovered(p: Output<i32, never>): i32 { return p.value; }
+function replaced(p: Output<i32, boolean>): i32 { return p.value; }
+
+export function main(): void {
+  let p = new Input<Item, String>(new Item(40), 'bad');
+  let noError = fold(p, false, {
+    ok: (a) => new Output<i32, never>(a.value),
+    err: (e) => new Output<i32, never>(if (e == 'bad') 2 else 0),
+  });
+  let otherError = fold(p, true, {
+    err: (e) => new Output<i32, boolean>(if (e == 'bad') 2 else 0),
+    ok: (a) => new Output<i32, boolean>(a.value),
+  });
+  console.log(`${recovered(noError) + replaced(otherError)}`);
+}

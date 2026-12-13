@@ -1,0 +1,30 @@
+// @mode: run
+// @stdout: 42\n42\n42\n42
+
+class Item(value: i32)
+
+function apply<A, B>(a: A, h: {f: (x: A) => B}): B {
+  return h.f(a);
+}
+
+function applyAfter<A, B>(a: A, tag: i32, h: {f: (x: A) => B}): B {
+  return h.f(a);
+}
+
+function forward<T>(value: T): T {
+  return apply(value, {f: (input) => input});
+}
+
+export function main(): void {
+  let annotated = apply(40, {f: (n: i32): i32 => n + 2});
+  console.log(`${annotated}`);
+  let ignoresInput = apply(40, {f: () => 42});
+  console.log(`${ignoresInput}`);
+
+  var item: Item | null = null;
+  let tag = true;
+  let captures = applyAfter(2, if (tag) { item = new Item(40); 0 } else { item = new Item(1); 1 },
+      {f: (n) => item.value + n});
+  console.log(`${captures}`);
+  console.log(`${forward(42)}`);
+}

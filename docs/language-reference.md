@@ -1045,6 +1045,27 @@ A type parameter that appears only in the closure's own parameter types has
 nothing to infer it, so the closure's parameters keep the bare type parameter
 as their type and member access on them is an error.
 
+In an inferred call to a non-overloaded generic function, a single record
+literal in the last caller-written argument can supply callbacks for inference.
+The literal must contain only non-generic arrows, and the corresponding
+parameter must be a closed record of function types.
+Earlier arguments can supply the types of unannotated callback parameters,
+and the callbacks' return types can supply the remaining type arguments:
+
+```zena
+function apply<A, B>(input: A, handlers: {convert: (value: A) => B}): B {
+  return handlers.convert(input);
+}
+
+let message = apply(42, {convert: (value) => `Count: ${value}`});
+```
+
+Here `value` is `i32`, and the callback's return type supplies `B = String`.
+When several callbacks mention the same result type parameter, each must fit
+the inferred signature. Inference does not form a union of their return types.
+Supply explicit type arguments if a callback input cannot be inferred from the
+earlier arguments.
+
 **When contextual typing is not available**, parameter types must be explicit:
 
 ```zena
