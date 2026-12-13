@@ -1869,6 +1869,356 @@ export final class TypeInterner {
   }
 }
 
+/**
+ * Whether two alias types come from one `type` declaration: the same
+ * name in the same module. A synthesized alias has no module and
+ * matches by name alone.
+ */
+export function sameAliasDeclaration(a: TypeAliasType, b: TypeAliasType): boolean {
+  return a.name == b.name && a.declaringModule == b.declaringModule;
+}
+
+/**
+ * Whether `ta` stands for its target: not `distinct`, which names a
+ * nominal type of its own, and not a type operator (`Awaited<T>`),
+ * whose placeholder target is its operand and which compares
+ * nominally (issue #522).
+ */
+export function isTransparentAlias(ta: TypeAliasType): boolean {
+  return !ta.isDistinct && ta.intrinsicName == null;
+}
+
+function tupleElementsEqual(ea: Array<Type>, eb: Array<Type>): boolean {
+  if (ea.length != eb.length) {
+    return false;
+  }
+  for (var i = 0; i < ea.length; i += 1) {
+    if (!typesEqual(ea[i], eb[i])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** Whether two argument lists are equal member by member; two absent
+ * lists are, and an absent one and a present one are not. */
+function typeArgumentsEqual(argsA: Array<Type> | null, argsB: Array<Type> | null): boolean {
+  if (argsA == null && argsB == null) { return true; }
+  if (argsA == null || argsB == null) { return false; }
+  if (argsA.length != argsB.length) { return false; }
+  for (var i = 0; i < argsA.length; i += 1) {
+    if (!typesEqual(argsA[i], argsB[i])) { return false; }
+  }
+  return true;
+}
+
+/** Check if two types are structurally equal. */
+export function typesEqual(a: Type, b: Type): boolean {
+  if (a === b) { return true; }
+  if (a is TypeAliasType && !(b is TypeAliasType)) {
+    let ta = a;
+    if (isTransparentAlias(ta) && !ta.resolving) {
+      ta.resolving = true;
+      let eq = typesEqual(ta.target, b);
+      ta.resolving = false;
+      return eq;
+    }
+  }
+  if (b is TypeAliasType && !(a is TypeAliasType)) {
+    let tb = b;
+    if (isTransparentAlias(tb) && !tb.resolving) {
+      tb.resolving = true;
+      let eq = typesEqual(a, tb.target);
+      tb.resolving = false;
+      return eq;
+    }
+  }
+  return match (a) {
+    case I32Type: b is I32Type
+    case U32Type: b is U32Type
+    case I64Type: b is I64Type
+    case U64Type: b is U64Type
+    case F32Type: b is F32Type
+    case F64Type: b is F64Type
+    case U8Type: b is U8Type
+    case U16Type: b is U16Type
+    case I8Type: b is I8Type
+    case I16Type: b is I16Type
+    case V128Type: b is V128Type
+    case BooleanType: b is BooleanType
+    case VoidType: b is VoidType
+    case NullType: b is NullType
+    case NeverType: b is NeverType
+    case HoleType: b is HoleType
+    case ErrorType: b is ErrorType
+    case UnknownType: b is UnknownType
+    case AnyRefType: b is AnyRefType
+    case ErasedType: b is ErasedType
+    case EqRefType: b is EqRefType
+    case ExternRefType: b is ExternRefType
+    case BoolLiteralType {value as va}: {
+      if (let BoolLiteralType {value as vb} = b) va == vb else false
+    }
+    case StringLiteralType {value as va}: {
+      if (let StringLiteralType {value as vb} = b) va == vb else false
+    }
+    case NumLiteralType {raw as va}: {
+      if (let NumLiteralType {raw as vb} = b) sameNumericLiteralRaw(va, vb) else false
+    }
+    case ClassType as ca: {
+      match (b) {
+        case ClassType as cb: {
+          (ca.genericSource ?? ca).id == (cb.genericSource ?? cb).id &&
+              typeArgumentsEqual(ca.typeArguments, cb.typeArguments)
+        }
+        case _: false
+      }
+    }
+    case InterfaceType as ia: {
+      match (b) {
+        case InterfaceType as ib: {
+          (ia.genericSource ?? ia).id == (ib.genericSource ?? ib).id &&
+              typeArgumentsEqual(ia.typeArguments, ib.typeArguments)
+        }
+        case _: false
+      }
+    }
+    case TypeParameterType: false
+    case ArrayType {elementType as ea, elementsMutable as ma}: {
+      if (let ArrayType {elementType as eb, elementsMutable as mb} = b) {
+        ma == mb && typesEqual(ea, eb)
+      } else {
+        false
+      }
+    }
+    case TupleType {elementTypes as ea, row as rowA, rowIndex as indexA}: {
+      if (let TupleType {elementTypes as eb, row as rowB, rowIndex as indexB} = b) {
+        rowA === rowB && (rowA == null || indexA == indexB) &&
+          tupleElementsEqual(ea, eb)
+      } else {
+        false
+      }
+    }
+    case InlineTupleType {elementTypes as ea}: {
+      if (let InlineTupleType {elementTypes as eb} = b) {
+        tupleElementsEqual(ea, eb)
+      } else {
+        false
+      }
+    }
+    case InlineParamType {param as pa}: {
+      if (let InlineParamType {param as pb} = b) typesEqual(pa, pb) else false
+    }
+    case InlineRecordType {record as ra}: {
+      if (let InlineRecordType {record as rb} = b) typesEqual(ra, rb) else false
+    }
+    case FunctionType as fa: {
+      match (b) {
+        case FunctionType as fb: {
+          if (fa.parameters.length != fb.parameters.length) { return false; }
+          if (!typesEqual(fa.returnType, fb.returnType)) { return false; }
+          for (var i = 0; i < fa.parameters.length; i += 1) {
+            if (!typesEqual(fa.parameters[i], fb.parameters[i])) { return false; }
+          }
+          true
+        }
+        case _: false
+      }
+    }
+    case UnionType {types as ua}: {
+      if (let UnionType {types as ub} = b) {
+        if (ua.length != ub.length) { return false; }
+        for (var i = 0; i < ua.length; i += 1) {
+          if (!typesEqual(ua[i], ub[i])) { return false; }
+        }
+        true
+      } else {
+        false
+      }
+    }
+    case RecordType as ra: {
+      match (b) {
+        case RecordType as rb: {
+          let pa = ra.properties;
+          let pb = rb.properties;
+          if (pa.size != pb.size || ra.row !== rb.row || ra.isExistential != rb.isExistential) { return false; }
+          let keys = pa.keys();
+          for (let key in keys) {
+            if (!pb.has(key)) { return false; }
+            if (!typesEqual(pa[key], pb[key])) { return false; }
+            if (ra.isOptional(key) != rb.isOptional(key)) { return false; }
+          }
+          true
+        }
+        case _: false
+      }
+    }
+    case MixinType as ma: {
+      match (b) {
+        case MixinType as mb: {
+          (ma.genericSource ?? ma) === (mb.genericSource ?? mb) &&
+              typeArgumentsEqual(ma.typeArguments, mb.typeArguments)
+        }
+        case _: false
+      }
+    }
+    case SymbolType as sa: {
+      match (b) {
+        case SymbolType as sb: sa.id == sb.id
+        case _: false
+      }
+    }
+    case ThisType: b is ThisType
+    case TypeAliasType as ta: {
+      match (b) {
+        case TypeAliasType as tb: {
+          sameAliasDeclaration(ta, tb) &&
+              typeArgumentsEqual(ta.typeArguments, tb.typeArguments)
+        }
+        case _: false
+      }
+    }
+    case EnumType as ea: {
+      match (b) {
+        case EnumType as eb: ea.name == eb.name && ea.declaringModule == eb.declaringModule
+        case _: false
+      }
+    }
+  };
+}
+
+function unionContainsType(types: GrowableArray<Type>, target: Type): boolean {
+  for (let member in types) {
+    if (typesEqual(member, target)) { return true; }
+  }
+  return false;
+}
+
+function collectUnionMembers(types: Array<Type>, out: GrowableArray<Type>): boolean {
+  var hasBoolean = false;
+  for (let t in types) {
+    match (t) {
+      case UnionType {types as inner}: {
+        if (collectUnionMembers(inner, out)) {
+          hasBoolean = true;
+        }
+      }
+      case NeverType: {}
+      case BooleanType: {
+        hasBoolean = true;
+        if (!unionContainsType(out, t)) { out.push(t); }
+      }
+      case _: {
+        if (!unionContainsType(out, t)) { out.push(t); }
+      }
+    }
+  }
+  return hasBoolean;
+}
+
+/**
+ * Flattens nested unions recursively, drops `never`, deduplicates equal
+ * members, and drops boolean literals when `boolean` is present.
+ */
+export function flattenUnionMembers(types: Array<Type>): GrowableArray<Type> {
+  let deduped = new GrowableArray<Type>();
+  let hasBoolean = collectUnionMembers(types, deduped);
+  if (!hasBoolean) {
+    return deduped;
+  }
+  let withoutLits = new GrowableArray<Type>();
+  for (let t in deduped) {
+    if (!(t is BoolLiteralType)) {
+      withoutLits.push(t);
+    }
+  }
+  return withoutLits;
+}
+
+/**
+ * Same-handle members of a union merge: `Own<A> | Own<B>` becomes
+ * `Own<A | B>`. `combineInner` builds the merged inner union so the checker
+ * can apply its diagnostics and supertype folding while pure callers use
+ * `normalizeUnionType`.
+ */
+export function mergeOwnershipHandleMembers(
+  members: GrowableArray<Type>,
+  combineInner: (inners: GrowableArray<Type>) => Type
+): GrowableArray<Type> {
+  var mergeable = 0;
+  for (let m in members) {
+    if (isOwnershipWrapper(m) && ownershipHandleInner(m) != null) {
+      mergeable += 1;
+    }
+  }
+  if (mergeable < 2) {
+    return members;
+  }
+
+  let names = new GrowableArray<String>();
+  let inners = new GrowableArray<GrowableArray<Type>>();
+  for (let m in members) {
+    if (isOwnershipWrapper(m) && ownershipHandleInner(m) != null) {
+      let alias = m as TypeAliasType;
+      var idx = -1;
+      for (var i = 0; i < names.length; i += 1) {
+        if (names[i] == alias.name) { idx = i; }
+      }
+      if (idx == -1) {
+        names.push(alias.name);
+        inners.push(new GrowableArray<Type>());
+        idx = names.length - 1;
+      }
+      inners[idx].push(ownershipHandleInner(m) as Type);
+    }
+  }
+
+  let emitted = new HashSet<String>();
+  let result = new GrowableArray<Type>();
+  for (let m in members) {
+    if (isOwnershipWrapper(m) && ownershipHandleInner(m) != null) {
+      let alias = m as TypeAliasType;
+      if (emitted.has(alias.name)) { continue; }
+      emitted.add(alias.name);
+      var idx = 0;
+      for (var i = 0; i < names.length; i += 1) {
+        if (names[i] == alias.name) { idx = i; }
+      }
+      if (inners[idx].length == 1) {
+        result.push(m);
+      } else {
+        let mergedInner = combineInner(inners[idx]);
+        let mergedArgs = growable<Type>([mergedInner]);
+        result.push(new TypeAliasType(
+          alias.name, alias.typeParameters, mergedInner, true, mergedArgs,
+          alias.isOpaque, alias.declaringModule));
+      }
+    } else {
+      result.push(m);
+    }
+  }
+  return result;
+}
+
+/**
+ * Normalizes a union structurally: flattens nested unions, drops `never`,
+ * deduplicates equal members, drops boolean literals when `boolean` is
+ * present, merges same-kind ownership handles, collapses 0/1-member results,
+ * and interns multi-member unions when `interner` is provided.
+ */
+export function normalizeUnionType(
+  types: Array<Type>,
+  interner: TypeInterner | null = null
+): Type {
+  let deduped = mergeOwnershipHandleMembers(
+    flattenUnionMembers(types),
+    (inners) => normalizeUnionType(inners, interner)
+  );
+  if (deduped.length == 0) { return neverSingleton; }
+  if (deduped.length == 1) { return deduped[0]; }
+  return if (interner != null) interner.union(deduped) else new UnionType(deduped);
+}
+
 
 
 /**
@@ -2088,12 +2438,12 @@ function substituteInType(
       if (sub is RecordType) new InlineRecordType(sub) as Type else t
     }
     case UnionType {types}: {
-      let newTypes = new Array<Type>();
+      let newTypes = new GrowableArray<Type>(types.length);
       for (let ut in types) {
         let sub = substituteInType(ut, typeParameters, typeArguments);
         newTypes.push((sub ?? ut));
       }
-      new UnionType(toGrowable(newTypes))
+      normalizeUnionType(newTypes)
     }
     case RecordType as rec: {
       let newProps = new Map<String, Type>();
@@ -3676,24 +4026,11 @@ export function awaitedTypeOf(t: Type): Type {
     return arm;
   };
   if (t is UnionType) {
-    let mapped = new Array<Type>();
+    let mapped = new GrowableArray<Type>(t.types.length);
     for (let arm in t.types) {
-      let next = unwrapArm(arm);
-      var seen = false;
-      for (let existing in mapped) {
-        if (instantiationKeyOf(existing) == instantiationKeyOf(next)) {
-          seen = true;
-          break;
-        }
-      }
-      if (!seen) {
-        mapped.push(next);
-      }
+      mapped.push(unwrapArm(arm));
     }
-    if (mapped.length == 1) {
-      return mapped[0];
-    }
-    return new UnionType(mapped);
+    return normalizeUnionType(mapped);
   }
   return unwrapArm(t);
 }

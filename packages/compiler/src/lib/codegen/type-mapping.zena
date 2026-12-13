@@ -9,7 +9,7 @@ import {
   RecordType, TupleType, MixinType, ErasedType, erasedType, countCodegenFunctionType,
   countCodegenSubstitution, classShapeStamp, interfaceShapeStamp, internFunctionType, mergeRow, mergeTupleRow,
   copyRecursiveAliasKeys, hasRecursiveAliasKeys, scopedFieldNames, typeContainsTypeParameter,
-  instantiateTypeAliasType } from '../types.zena';
+  instantiateTypeAliasType, normalizeUnionType } from '../types.zena';
 import { 
   WasmModule, WasmStruct, WasmField, WasmSignature, WasmFunction, RecordDispatchInfo,
   sortWasmFields, WasmArray
@@ -643,7 +643,7 @@ function substituteTypeParamsInCodegenInner(
       if (!typesChanged) {
         return t;
       }
-      wasm.interner.union(newTypes)
+      normalizeUnionType(newTypes, wasm.interner)
     }
     case RecordType as rec: {
       var propsChanged = false;
@@ -1593,7 +1593,7 @@ export function substituteThisTypeInCodegen(receiverType: Type, t: Type): Type {
         substituted.push(sub);
       }
       if (!changed) { return t; }
-      return new UnionType(substituted);
+      return normalizeUnionType(substituted);
     }
     case ArrayType {elementType, elementsMutable}: {
       let sub = substituteThisTypeInCodegen(receiverType, elementType);
@@ -2525,7 +2525,11 @@ export function typeToValType(wasm: WasmModule, t: Type): ValType {
       new ValTypeVoid()
     } else {
       let nonNeverTypes = new Array<Type>();
+      var hasHole = false;
       for (let t_i in ut.types) {
+        if (t_i is HoleType) {
+          hasHole = true;
+        }
         if (!(t_i is NeverType || t_i is HoleType || t_i is ErrorType || t_i is UnknownType)) {
           nonNeverTypes.push(t_i);
         }
@@ -2535,10 +2539,14 @@ export function typeToValType(wasm: WasmModule, t: Type): ValType {
       } else if (nonNeverTypes.length < ut.types.length) {
         if (nonNeverTypes.length == 1) {
           let v = typeToValType(wasm, nonNeverTypes[0]);
-          match (v) {
-            case ValTypeRef as vr: new ValTypeRefNull(vr.target)
-            case ValTypeRefExtern: new ValTypeExternRef()
-            case _: v
+          if (hasHole) {
+            match (v) {
+              case ValTypeRef as vr: new ValTypeRefNull(vr.target)
+              case ValTypeRefExtern: new ValTypeExternRef()
+              case _: v
+            }
+          } else {
+            v
           }
         } else {
           typeToValType(wasm, wasm.interner.union(nonNeverTypes))
@@ -3876,11 +3884,11 @@ export function mapMixinThisInType(ct: ClassType, type: Type): Type {
       }
     }
     case UnionType {types}: {
-      let newTypes = new Array<Type>();
+      let newTypes = new GrowableArray<Type>(types.length);
       for (let ut in types) {
         newTypes.push(mapMixinThisInType(ct, ut));
       }
-      new UnionType(newTypes) as Type
+      normalizeUnionType(newTypes)
     }
     case ArrayType {elementType, elementsMutable}: {
       new ArrayType(mapMixinThisInType(ct, elementType), elementsMutable) as Type
